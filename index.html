@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2次元イジングモデル 磁化シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a0f1a; }
+  #canvas { display: block; image-rendering: pixelated; border: 2px solid #1e3a5f; border-radius: 4px; }
+  .slider-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .slider-row label { width: 120px; font-size: 12px; color: #9ca3af; }
+  .slider-row input[type=range] { flex: 1; }
+  .slider-row .val { width: 44px; text-align: right; font-size: 12px; color: #e2e8f0; font-family: monospace; }
+  .stat-card { background: #0f1e33; border-radius: 8px; padding: 10px 14px; text-align: center; }
+  #magBar { transition: width 0.3s; }
+  .tc-marker { position: absolute; left: calc(50% - 1px); top: 0; bottom: 0; width: 2px; background: #ef4444; pointer-events: none; }
+</style>
+</head>
+<body class="min-h-screen text-white">
+<div class="max-w-5xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center mb-1 text-cyan-300">2次元イジングモデル 磁化シミュレーション</h1>
+  <p class="text-center text-gray-400 text-sm mb-4">Metropolisアルゴリズムで強磁性スピン配列の相転移を観察</p>
+
+  <div class="flex flex-col lg:flex-row gap-4">
+    <!-- Canvas area -->
+    <div class="flex-1 flex flex-col items-center">
+      <canvas id="canvas" aria-label="イジングモデル スピン格子描画エリア"></canvas>
+
+      <!-- Magnetization display -->
+      <div class="mt-3 w-full max-w-md">
+        <div class="flex justify-between text-xs text-gray-400 mb-1">
+          <span>磁化率 M</span>
+          <span id="magVal" class="text-cyan-300 font-mono font-bold">0.000</span>
+        </div>
+        <div class="w-full bg-gray-800 rounded-full h-4 relative overflow-hidden">
+          <div id="magBar" class="h-4 rounded-full bg-gradient-to-r from-blue-500 to-cyan-400" style="width:0%"></div>
+        </div>
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <span>0 (無秩序)</span><span>1 (完全磁化)</span>
+        </div>
+      </div>
+
+      <!-- Stats -->
+      <div class="grid grid-cols-3 gap-2 mt-3 w-full max-w-md">
+        <div class="stat-card">
+          <div class="text-xs text-gray-400">ステップ数</div>
+          <div id="stepCount" class="text-lg font-bold text-cyan-300">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="text-xs text-gray-400">温度 T</div>
+          <div id="tempDisp" class="text-lg font-bold text-orange-300">2.00</div>
+        </div>
+        <div class="stat-card">
+          <div class="text-xs text-gray-400">格子サイズ</div>
+          <div id="sizeDisp" class="text-lg font-bold text-purple-300">32×32</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="w-full lg:w-72 space-y-4">
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-3">コントロール</div>
+
+        <!-- Temperature slider -->
+        <div class="mb-4">
+          <div class="flex justify-between text-xs text-gray-400 mb-1">
+            <span>温度 T</span>
+            <span id="valT" class="text-orange-300 font-mono">2.00</span>
+          </div>
+          <div class="relative">
+            <input type="range" id="slT" min="0.5" max="5.0" step="0.05" value="2.0"
+              oninput="updateTemp()" class="w-full" style="accent-color:#f97316" aria-label="温度">
+            <!-- Tc marker hint -->
+            <div class="text-xs text-red-400 mt-1">赤マーカー位置 T<sub>c</sub>≈2.27（相転移点）</div>
+          </div>
+          <!-- Visual T bar -->
+          <div class="relative w-full bg-gray-700 rounded h-3 mt-2 overflow-hidden">
+            <div id="tBar" class="h-3 bg-gradient-to-r from-blue-500 to-red-500 rounded" style="width:33%"></div>
+            <!-- Tc marker -->
+            <div style="position:absolute; left:38.9%; top:0; bottom:0; width:2px; background:#ef4444;"></div>
+          </div>
+        </div>
+
+        <!-- Speed -->
+        <div class="slider-row">
+          <label>速度（ステップ/s）</label>
+          <input type="range" id="slSpeed" min="1" max="30" step="1" value="10"
+            oninput="updateSpeed()" style="accent-color:#8b5cf6" aria-label="アニメーション速度">
+          <span class="val" id="valSpeed">10</span>
+        </div>
+
+        <!-- Grid size -->
+        <div class="mb-3">
+          <div class="text-xs text-gray-400 mb-2">格子サイズ</div>
+          <div class="flex gap-2">
+            <button onclick="changeSize(16)" class="size-btn flex-1 py-1.5 rounded text-sm border border-gray-600 hover:bg-purple-700 transition" aria-label="16x16格子">16×16</button>
+            <button onclick="changeSize(32)" class="size-btn flex-1 py-1.5 rounded text-sm border border-gray-600 bg-purple-700 hover:bg-purple-600 transition" aria-label="32x32格子">32×32</button>
+            <button onclick="changeSize(48)" class="size-btn flex-1 py-1.5 rounded text-sm border border-gray-600 hover:bg-purple-700 transition" aria-label="48x48格子">48×48</button>
+          </div>
+        </div>
+
+        <!-- Action buttons -->
+        <div class="space-y-2">
+          <button id="btnStartStop" onclick="toggleRun()" class="w-full py-2 bg-green-700 hover:bg-green-600 rounded font-medium text-sm" aria-label="開始・停止">▶ 開始</button>
+          <button onclick="randomInit()" class="w-full py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm" aria-label="ランダム初期化">🎲 ランダム初期化</button>
+          <button onclick="allUpInit()" class="w-full py-2 bg-gray-700 hover:bg-gray-600 rounded text-sm" aria-label="全スピン上向き初期化">↑ 全スピン↑初期化</button>
+        </div>
+      </div>
+
+      <!-- Theory -->
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">Metropolisアルゴリズム</div>
+        <div class="text-xs text-blue-200 font-mono space-y-1 leading-relaxed">
+          <div>ΔE = 2·J·s·Σ隣接スピン</div>
+          <div>ΔE ≤ 0 → 確定フリップ</div>
+          <div>ΔE &gt; 0 → exp(-ΔE/kT)確率</div>
+          <div class="text-gray-400 mt-2">J = 1（強磁性結合）</div>
+          <div class="text-gray-400">kB = 1（ボルツマン単位）</div>
+        </div>
+      </div>
+
+      <div class="bg-gray-900 rounded-xl p-3">
+        <div class="flex gap-4 text-xs">
+          <div class="flex items-center gap-2"><div class="w-4 h-4 bg-white rounded-sm"></div><span class="text-gray-300">スピン +1</span></div>
+          <div class="flex items-center gap-2"><div class="w-4 h-4 bg-gray-900 border border-gray-600 rounded-sm"></div><span class="text-gray-300">スピン -1</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let N = 32;
+let T = 2.0;
+let grid = [];
+let running = false;
+let animId = null;
+let steps = 0;
+let stepsPerSec = 10;
+let lastTime = 0;
+let cellSize = 12;
+
+function initCanvas() {
+  cellSize = Math.min(Math.floor(400 / N), 16);
+  cellSize = Math.max(cellSize, 6);
+  canvas.width = N * cellSize;
+  canvas.height = N * cellSize;
+  document.getElementById('sizeDisp').textContent = `${N}×${N}`;
+}
+
+function randomInit() {
+  grid = [];
+  for (let i = 0; i < N; i++) {
+    grid[i] = [];
+    for (let j = 0; j < N; j++) {
+      grid[i][j] = Math.random() < 0.5 ? 1 : -1;
+    }
+  }
+  steps = 0;
+  document.getElementById('stepCount').textContent = '0';
+  drawGrid();
+  updateMag();
+}
+
+function allUpInit() {
+  grid = [];
+  for (let i = 0; i < N; i++) {
+    grid[i] = new Array(N).fill(1);
+  }
+  steps = 0;
+  document.getElementById('stepCount').textContent = '0';
+  drawGrid();
+  updateMag();
+}
+
+function changeSize(n) {
+  N = n;
+  initCanvas();
+  randomInit();
+  document.querySelectorAll('.size-btn').forEach(b => {
+    b.classList.remove('bg-purple-700');
+    b.classList.add('border-gray-600');
+  });
+  event.target.classList.add('bg-purple-700');
+  saveSettings();
+}
+
+function metropolisStep() {
+  const N2 = N * N;
+  for (let k = 0; k < N2; k++) {
+    const i = Math.floor(Math.random() * N);
+    const j = Math.floor(Math.random() * N);
+    const s = grid[i][j];
+    const neighbors =
+      grid[(i + 1) % N][j] +
+      grid[(i - 1 + N) % N][j] +
+      grid[i][(j + 1) % N] +
+      grid[i][(j - 1 + N) % N];
+    const dE = 2 * s * neighbors; // J=1
+    if (dE <= 0 || Math.random() < Math.exp(-dE / T)) {
+      grid[i][j] = -s;
+    }
+  }
+}
+
+function drawGrid() {
+  const imgData = ctx.createImageData(N * cellSize, N * cellSize);
+  const data = imgData.data;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const spin = grid[i][j];
+      const r = spin === 1 ? 240 : 20;
+      const g = spin === 1 ? 240 : 25;
+      const b = spin === 1 ? 255 : 40;
+      for (let pi = 0; pi < cellSize; pi++) {
+        for (let pj = 0; pj < cellSize; pj++) {
+          const idx = ((i * cellSize + pi) * N * cellSize + (j * cellSize + pj)) * 4;
+          data[idx]   = r;
+          data[idx+1] = g;
+          data[idx+2] = b;
+          data[idx+3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function updateMag() {
+  let sum = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) sum += grid[i][j];
+  const M = Math.abs(sum) / (N * N);
+  document.getElementById('magVal').textContent = M.toFixed(3);
+  document.getElementById('magBar').style.width = (M * 100).toFixed(1) + '%';
+  return M;
+}
+
+function updateTemp() {
+  T = parseFloat(document.getElementById('slT').value);
+  document.getElementById('valT').textContent = T.toFixed(2);
+  document.getElementById('tempDisp').textContent = T.toFixed(2);
+  // Update T bar (0.5 to 5.0)
+  const pct = (T - 0.5) / (5.0 - 0.5) * 100;
+  document.getElementById('tBar').style.width = pct + '%';
+  saveSettings();
+}
+
+function updateSpeed() {
+  stepsPerSec = parseInt(document.getElementById('slSpeed').value);
+  document.getElementById('valSpeed').textContent = stepsPerSec;
+  saveSettings();
+}
+
+function toggleRun() {
+  running = !running;
+  const btn = document.getElementById('btnStartStop');
+  if (running) {
+    btn.textContent = '⏸ 停止';
+    btn.classList.replace('bg-green-700', 'bg-red-700');
+    lastTime = performance.now();
+    loop(lastTime);
+  } else {
+    btn.textContent = '▶ 開始';
+    btn.classList.replace('bg-red-700', 'bg-green-700');
+    if (animId) cancelAnimationFrame(animId);
+  }
+}
+
+let accumTime = 0;
+function loop(ts) {
+  if (!running) return;
+  const dt = ts - lastTime;
+  lastTime = ts;
+  accumTime += dt;
+  const interval = 1000 / stepsPerSec;
+  while (accumTime >= interval) {
+    metropolisStep();
+    steps++;
+    accumTime -= interval;
+  }
+  drawGrid();
+  updateMag();
+  document.getElementById('stepCount').textContent = steps.toLocaleString();
+  animId = requestAnimationFrame(loop);
+}
+
+function saveSettings() {
+  localStorage.setItem('ising_settings', JSON.stringify({ N, T, stepsPerSec }));
+}
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('ising_settings') || '{}');
+    if (s.T) { T = s.T; document.getElementById('slT').value = T; document.getElementById('valT').textContent = T.toFixed(2); document.getElementById('tempDisp').textContent = T.toFixed(2); const pct = (T-0.5)/4.5*100; document.getElementById('tBar').style.width = pct+'%'; }
+    if (s.stepsPerSec) { stepsPerSec = s.stepsPerSec; document.getElementById('slSpeed').value = stepsPerSec; document.getElementById('valSpeed').textContent = stepsPerSec; }
+    if (s.N && [16,32,48].includes(s.N)) { N = s.N; document.querySelectorAll('.size-btn').forEach(b => { b.classList.remove('bg-purple-700'); if (b.textContent.includes(N+'×')) b.classList.add('bg-purple-700'); }); }
+  } catch(e) {}
+}
+
+loadSettings();
+initCanvas();
+randomInit();
+</script>
+</body>
+</html>
